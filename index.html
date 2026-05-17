@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>EFT Leaderboard – Teach Cast × GIK UGM</title>
+
+<!-- Firebase SDKs -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getDatabase, ref, push, onValue, serverTimestamp }
+    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyASOL5YqYWvhKVdD6aTYsYifl9oljIO_Zg",
+    authDomain: "eft-redeem-code.firebaseapp.com",
+    databaseURL: "https://eft-redeem-code-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "eft-redeem-code",
+    storageBucket: "eft-redeem-code.firebasestorage.app",
+    messagingSenderId: "98805584959",
+    appId: "1:98805584959:web:c27cfd89a2657d8d53148a",
+    measurementId: "G-KEYB4R4DQ9"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db  = getDatabase(app);
+
+  /* ---- Campus list (edit here) ---- */
+  const CAMPUSES = [
+    "Universitas Gadjah Mada",
+    "Universitas Indonesia",
+    "Universitas Brawijaya",
+    "Universitas Diponegoro",
+    "Universitas Islam Negeri Sunan Kalijaga",
+    "Lainnya",
+  ];
+
+  let allEntries = [];
+
+  /* ---- Populate dropdowns ---- */
+  function populateDropdowns() {
+    const filterSel = document.getElementById("filterCampus");
+    const formSel   = document.getElementById("formCampus");
+
+    filterSel.innerHTML = `<option value="all">Semua Kampus</option>`;
+    formSel.innerHTML   = `<option value="" disabled selected>Pilih kampus kamu</option>`;
+
+    CAMPUSES.forEach(c => {
+      filterSel.innerHTML += `<option value="${c}">${c}</option>`;
+      formSel.innerHTML   += `<option value="${c}">${c}</option>`;
+    });
+  }
+
+  /* ---- Listen to Firebase ---- */
+  function listenData() {
+    const dbRef = ref(db, "eft_scores");
+    onValue(dbRef, snap => {
+      allEntries = [];
+      snap.forEach(child => {
+        allEntries.push({ id: child.key, ...child.val() });
+      });
+      renderBoard();
+    });
+  }
+
+  /* ---- Render leaderboard ---- */
+  function renderBoard() {
+    const filter = document.getElementById("filterCampus").value;
+    let data = [...allEntries].sort((a, b) => b.score - a.score);
+    if (filter !== "all") data = data.filter(e => e.campus === filter);
+
+    renderTop3(data.slice(0, 3));
+    renderRest(data.slice(3));
+    document.getElementById("totalCount").textContent = data.length;
+  }
+
+  function medal(rank) {
+    return ["🥇","🥈","🥉"][rank] ?? "";
+  }
+
+  function renderTop3(top) {
+    const el = document.getElementById("top3");
+    if (top.length === 0) {
+      el.innerHTML = `<p class="empty-msg">Belum ada data. Jadilah yang pertama!</p>`;
+      return;
+    }
+
+    /* Podium order: 2nd · 1st · 3rd */
+    const order = [top[1], top[0], top[2]].filter(Boolean);
+    const realRanks = [1, 0, 2]; // indices into top[]
+
+    el.innerHTML = order.map((e, i) => {
+      const rank = top.indexOf(e);
+      const isFirst = rank === 0;
+      return `
+      <div class="podium-card rank-${rank+1} ${isFirst ? "first" : ""}">
+        <div class="podium-medal">${medal(rank)}</div>
+        <div class="podium-rank">#${rank+1}</div>
+        <div class="podium-avatar">${initials(e.name)}</div>
+        <div class="podium-name">${esc(e.name)}</div>
+        <div class="podium-username">${esc(e.username)}</div>
+        <div class="podium-campus">${esc(e.campus)}</div>
+        <div class="podium-score">${e.score.toLocaleString()}</div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderRest(rest) {
+    const el = document.getElementById("restList");
+    if (rest.length === 0) { el.innerHTML = ""; return; }
+    el.innerHTML = rest.map((e, i) => `
+      <div class="row-entry" style="animation-delay:${i*0.04}s">
+        <span class="row-rank">#${i+4}</span>
+        <span class="row-avatar">${initials(e.name)}</span>
+        <span class="row-info">
+          <span class="row-name">${esc(e.name)}</span>
+          <span class="row-sub">${esc(e.username)} · ${esc(e.campus)}</span>
+        </span>
+        <span class="row-score">${e.score.toLocaleString()}</span>
+      </div>`).join("");
+  }
+
+  /* ---- Submit form ---- */
+  function submitForm(e) {
+    e.preventDefault();
+    const btn = document.getElementById("submitBtn");
+    btn.disabled = true;
+    btn.textContent = "Menyimpan…";
+
+    const payload = {
+      name:      document.getElementById("fName").value.trim(),
+      username:  document.getElementById("fUsername").value.trim(),
+      campus:    document.getElementById("formCampus").value,
+      email:     document.getElementById("fEmail").value.trim(),
+      score:     parseInt(document.getElementById("fScore").value, 10),
+      createdAt: Date.now()
+    };
+
+    push(ref(db, "eft_scores"), payload)
+      .then(() => {
+        showToast("Skor berhasil ditambahkan! 🎉");
+        document.getElementById("entryForm").reset();
+        closeModal();
+      })
+      .catch(err => {
+        showToast("Gagal menyimpan: " + err.message, true);
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = "Submit Skor";
+      });
+  }
+
+  /* ---- Helpers ---- */
+  function initials(name="") {
+    return name.split(" ").slice(0,2).map(w=>w[0]?.toUpperCase()||"").join("");
+  }
+  function esc(s="") {
+    return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+  function showToast(msg, err=false) {
+    const t = document.getElementById("toast");
+    t.textContent = msg;
+    t.className = "toast show" + (err ? " error" : "");
+    setTimeout(() => t.className = "toast", 3200);
+  }
+  function openModal()  { document.getElementById("modal").classList.add("active"); }
+  function closeModal() { document.getElementById("modal").classList.remove("active"); }
+
+  /* ---- Init ---- */
+  document.addEventListener("DOMContentLoaded", () => {
+    populateDropdowns();
+    listenData();
+    document.getElementById("filterCampus").addEventListener("change", renderBoard);
+    document.getElementById("entryForm").addEventListener("submit", submitForm);
+    document.getElementById("openFormBtn").addEventListener("click", openModal);
+    document.getElementById("closeModal").addEventListener("click", closeModal);
+    document.getElementById("modal").addEventListener("click", e => {
+      if (e.target === document.getElementById("modal")) closeModal();
+    });
+  });
+
+  window._closeModal = closeModal;
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+<style>
+/* ===== RESET & VARIABLES ===== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --white:   #ffffff;
+  --bg:      #f7f8fc;
+  --surface: #ffffff;
+  --border:  #e8eaf0;
+  --accent:  #4f46e5;       /* indigo */
+  --accent2: #06b6d4;       /* cyan */
+  --gold:    #f59e0b;
+  --silver:  #94a3b8;
+  --bronze:  #c87941;
+  --text:    #0f172a;
+  --muted:   #64748b;
+  --radius:  14px;
+  --shadow:  0 4px 24px rgba(79,70,229,.08);
+  --font:    'Sora', sans-serif;
+  --mono:    'Space Mono', monospace;
+}
+
+body {
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+/* ===== HEADER ===== */
+header {
+  background: var(--white);
+  border-bottom: 1px solid var(--border);
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 64px;
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  box-shadow: 0 1px 8px rgba(0,0,0,.05);
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.logo-badge {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+}
+.logo-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -.3px;
+}
+.logo-title span { color: var(--accent); }
+
+.header-right { display: flex; align-items: center; gap: 12px; }
+
+/* ===== MAIN ===== */
+main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+
+/* ===== HERO ===== */
+.hero {
+  text-align: center;
+  margin-bottom: 40px;
+}
+.hero-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: rgba(79,70,229,.08);
+  padding: 4px 14px;
+  border-radius: 99px;
+  margin-bottom: 14px;
+}
+.hero h1 {
+  font-size: clamp(26px, 5vw, 40px);
+  font-weight: 700;
+  letter-spacing: -1px;
+  line-height: 1.15;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+.hero h1 em { font-style: normal; color: var(--accent); }
+.hero-sub {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+/* ===== CONTROLS ===== */
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 28px;
+  flex-wrap: wrap;
+}
+
+.filter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0 12px;
+  height: 40px;
+}
+.filter-wrap label { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.filter-wrap select {
+  border: none;
+  outline: none;
+  font-family: var(--font);
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+  max-width: 200px;
+}
+
+.count-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  padding: 4px 14px;
+}
+
+/* ===== PODIUM ===== */
+.podium-section { margin-bottom: 36px; }
+.section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+
+#top3 {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.podium-card {
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px 18px 20px;
+  text-align: center;
+  flex: 1;
+  min-width: 180px;
+  max-width: 240px;
+  position: relative;
+  transition: transform .2s, box-shadow .2s;
+  animation: fadeUp .5s both;
+}
+.podium-card:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+
+.podium-card.rank-1 {
+  border-color: var(--gold);
+  order: 2;
+  transform: translateY(-10px);
+  box-shadow: 0 8px 32px rgba(245,158,11,.15);
+}
+.podium-card.rank-1:hover { transform: translateY(-16px); }
+.podium-card.rank-2 { order: 1; }
+.podium-card.rank-3 { order: 3; }
+
+.podium-medal { font-size: 28px; margin-bottom: 6px; }
+.podium-rank {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.podium-avatar {
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 18px; color: white;
+  margin: 0 auto 12px;
+}
+.rank-1 .podium-avatar { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+.rank-2 .podium-avatar { background: linear-gradient(135deg, #64748b, #94a3b8); }
+.rank-3 .podium-avatar { background: linear-gradient(135deg, #c87941, #d97706); }
+
+.podium-name { font-size: 14px; font-weight: 700; margin-bottom: 3px; }
+.podium-username { font-size: 11px; color: var(--accent); font-weight: 600; margin-bottom: 4px; }
+.podium-campus { font-size: 11px; color: var(--muted); margin-bottom: 14px; }
+.podium-score {
+  font-family: var(--mono);
+  font-size: 22px; font-weight: 700;
+  color: var(--accent);
+}
+.rank-1 .podium-score { color: var(--gold); font-size: 26px; }
+
+/* ===== REST LIST ===== */
+.list-section { }
+
+#restList { display: flex; flex-direction: column; gap: 8px; }
+
+.row-entry {
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  animation: fadeUp .4s both;
+  transition: background .15s;
+}
+.row-entry:hover { background: #fafafd; }
+
+.row-rank {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  width: 32px;
+  flex-shrink: 0;
+}
+.row-avatar {
+  width: 38px; height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: white;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700;
+  flex-shrink: 0;
+}
+.row-info { flex: 1; min-width: 0; }
+.row-name { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-sub  { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-score { font-family: var(--mono); font-size: 16px; font-weight: 700; color: var(--accent); flex-shrink: 0; }
+
+.empty-msg { color: var(--muted); font-size: 14px; padding: 32px 0; }
+
+/* ===== BTN ===== */
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 0 20px; height: 40px;
+  border-radius: var(--radius);
+  font-family: var(--font);
+  font-size: 13px; font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: opacity .15s, transform .1s;
+}
+.btn:hover { opacity: .9; transform: translateY(-1px); }
+.btn:active { transform: scale(.97); }
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: white;
+  box-shadow: 0 3px 14px rgba(79,70,229,.25);
+}
+
+/* ===== MODAL ===== */
+#modal {
+  display: none;
+  position: fixed; inset: 0;
+  background: rgba(15,23,42,.45);
+  backdrop-filter: blur(4px);
+  z-index: 100;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+#modal.active { display: flex; }
+
+.modal-box {
+  background: var(--white);
+  border-radius: 20px;
+  padding: 36px 32px;
+  width: 100%;
+  max-width: 480px;
+  max-height: 90vh;
+  overflow-y: auto;
+  position: relative;
+  box-shadow: 0 24px 64px rgba(0,0,0,.18);
+  animation: popIn .25s both;
+}
+
+.modal-close {
+  position: absolute; top: 18px; right: 18px;
+  width: 32px; height: 32px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: none; cursor: pointer;
+  font-size: 18px; color: var(--muted);
+  display: flex; align-items: center; justify-content: center;
+  transition: background .15s;
+}
+.modal-close:hover { background: var(--border); }
+
+.modal-box h2 {
+  font-size: 20px; font-weight: 700;
+  margin-bottom: 4px;
+}
+.modal-box p.modal-sub {
+  font-size: 13px; color: var(--muted);
+  margin-bottom: 24px;
+}
+
+/* ===== FORM ===== */
+.form-group { margin-bottom: 16px; }
+.form-group label {
+  display: block;
+  font-size: 12px; font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+  letter-spacing: .3px;
+}
+.form-group input,
+.form-group select {
+  width: 100%;
+  height: 44px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  padding: 0 14px;
+  font-family: var(--font);
+  font-size: 14px;
+  color: var(--text);
+  background: var(--white);
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.form-group input:focus,
+.form-group select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(79,70,229,.1);
+}
+.form-group input::placeholder { color: #b0b7c3; }
+
+.form-hint {
+  font-size: 11px; color: var(--muted);
+  margin-top: 4px;
+}
+
+.submit-btn {
+  width: 100%;
+  height: 46px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-family: var(--font);
+  font-size: 14px; font-weight: 700;
+  cursor: pointer;
+  margin-top: 8px;
+  transition: opacity .15s, transform .1s;
+  box-shadow: 0 4px 16px rgba(79,70,229,.25);
+}
+.submit-btn:hover { opacity: .9; transform: translateY(-1px); }
+.submit-btn:disabled { opacity: .6; cursor: not-allowed; transform: none; }
+
+/* ===== TOAST ===== */
+.toast {
+  position: fixed;
+  bottom: 28px; left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: #0f172a;
+  color: white;
+  padding: 12px 22px;
+  border-radius: 12px;
+  font-size: 13px; font-weight: 500;
+  opacity: 0;
+  pointer-events: none;
+  transition: all .3s;
+  z-index: 200;
+  white-space: nowrap;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.error { background: #ef4444; }
+
+/* ===== FOOTER ===== */
+footer {
+  text-align: center;
+  padding: 28px 20px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  background: var(--white);
+}
+footer strong { color: var(--accent); }
+
+/* ===== ANIMATIONS ===== */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes popIn {
+  from { opacity: 0; transform: scale(.95); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 600px) {
+  .podium-card { min-width: 140px; padding: 18px 12px 16px; }
+  .podium-score { font-size: 18px; }
+  .rank-1 .podium-score { font-size: 22px; }
+  .controls { flex-direction: column; align-items: flex-start; }
+  .modal-box { padding: 28px 20px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ===== HEADER ===== -->
+<header>
+  <div class="logo">
+    <div class="logo-badge">EFT</div>
+    <div class="logo-title">Teach Cast <span>×</span> GIK UGM</div>
+  </div>
+  <div class="header-right">
+    <button class="btn btn-primary" id="openFormBtn">
+      Input EFT Result
+    </button>
+  </div>
+</header>
+
+<!-- ===== MAIN ===== -->
+<main>
+  <!-- Hero -->
+  <div class="hero">
+    <div class="hero-eyebrow">Official Leaderboard</div>
+    <h1>English Fluency Test<br><em>Rankings</em></h1>
+    <p class="hero-sub">Lihat siapa yang mendominasi EFT Teach Cast × GIK UGM</p>
+  </div>
+
+  <!-- Controls -->
+  <div class="controls">
+    <div class="filter-wrap">
+      <label>Kampus:</label>
+      <select id="filterCampus"></select>
+    </div>
+    <div class="count-pill">
+      <span id="totalCount">0</span> peserta
+    </div>
+  </div>
+
+  <!-- Top 3 Podium -->
+  <div class="podium-section">
+    <div class="section-label">🏆 Top 3 Tertinggi</div>
+    <div id="top3">
+      <p class="empty-msg">Memuat data…</p>
+    </div>
+  </div>
+
+  <!-- Rest of list -->
+  <div class="list-section">
+    <div class="section-label">Peringkat Selanjutnya</div>
+    <div id="restList"></div>
+  </div>
+</main>
+
+<!-- ===== MODAL ===== -->
+<div id="modal">
+  <div class="modal-box">
+    <button class="modal-close" id="closeModal">✕</button>
+    <h2>Input Hasil EFT Kamu</h2>
+    <p class="modal-sub">Masukkan data kamu untuk tampil di leaderboard!</p>
+
+    <form id="entryForm" autocomplete="off">
+      <div class="form-group">
+        <label>Nama Lengkap</label>
+        <input type="text" id="fName" placeholder="Contoh: Jeri Nichol" required />
+      </div>
+
+      <div class="form-group">
+        <label>Username</label>
+        <input type="text" id="fUsername" placeholder="Contoh: SAIB - Jefri Nichol" required />
+        <div class="form-hint">Format: SAIB - Nama</div>
+      </div>
+
+      <div class="form-group">
+        <label>Asal Kampus</label>
+        <select id="formCampus" required></select>
+      </div>
+
+      <div class="form-group">
+        <label>Email yang Digunakan</label>
+        <input type="email" id="fEmail" placeholder="email yang kamu gunakan pada aplikasi Teach Cast" required />
+      </div>
+
+      <div class="form-group">
+        <label>Skor EFT</label>
+        <input type="number" id="fScore" placeholder="0 – 990" min="0" max="990" required />
+      </div>
+
+      <button type="submit" class="submit-btn" id="submitBtn">Submit Skor</button>
+    </form>
+  </div>
+</div>
+
+<!-- ===== TOAST ===== -->
+<div class="toast" id="toast"></div>
+
+<!-- ===== FOOTER ===== -->
+<footer>
+  Made by <strong>Teach Cast × GIK UGM</strong> · EFT Leaderboard 2026
+</footer>
+
+</body>
+</html>
